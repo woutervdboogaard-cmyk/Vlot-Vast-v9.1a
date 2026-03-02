@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="nl"><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Cijfers — Vlot & Vast</title>
+<link rel="manifest" href="./manifest.json"/>
+<link rel="stylesheet" href="./assets/styles.css"/>
+</head><body><div class="container">
+<div class="topbar">
+  <div class="brand">
+    <div class="logo"><img src="./assets/icon-192.png" alt="Vosje"/></div>
+    <div>
+      <h1>Cijfers</h1>
+      <div class="subtitle">0–10 • rustig oefenen • zonder tijdsdruk</div>
+    </div>
+  </div>
+  <div class="row">
+    <a class="pill" href="./index.html?v=91">🏠</a>
+    <a class="pill" href="./rewards.html">🎁</a>
+    <span class="pill" id="pillProfile">👤</span>
+    <span class="pill" id="pillLevel">⭐</span>
+    <button class="btn btn-secondary" id="btnAudio">🔊 Start geluid</button>
+    <button class="btn btn-secondary" id="btnRepeat">🔁 Nieuwe ronde</button>
+  </div>
+</div>
+
+<div class="card sideCard">
+  <div class="sparkle"></div>
+  <img class="mascotFloat" src="./assets/mascot_fox.svg" alt="vosje"/>
+  <div class="stage">
+    <div class="question" id="q">…</div>
+    <p class="hint" id="h">…</p>
+    <div class="options" id="opts"></div>
+    <div class="toast" id="toast"></div>
+  </div>
+</div>
+
+</div>
+<script src="./assets/app.js"></script>
+<script>
+if("serviceWorker" in navigator){ navigator.serviceWorker.register("./sw.js").catch(()=>{}); }
+
+const state = loadState();
+const pd = getActiveProfile(state);
+ensureProgress(pd);
+
+const allowAddition = !!state.settings.enableAddition; // ouderoptie (standaard UIT)
+
+const active = state.profiles.find(p=>p.id===state.settings.activeProfileId);
+document.getElementById("pillProfile").textContent = "👤 " + (active?.name||"");
+document.getElementById("pillLevel").textContent = "⭐ Level " + pd.progress.level;
+
+const btnA = document.getElementById("btnAudio");
+if(typeof isAudioOk==="function" && isAudioOk()) btnA.textContent="🔊 Geluid aan";
+btnA.addEventListener("click", ()=>{
+  if(typeof setAudioOk==="function") setAudioOk();
+  try{ if("speechSynthesis" in window) speechSynthesis.getVoices(); }catch(e){}
+  speakNL("Geluid staat aan.", state);
+  btnA.textContent="🔊 Geluid aan";
+});
+
+const qEl=document.getElementById("q");
+const hEl=document.getElementById("h");
+const optsEl=document.getElementById("opts");
+const toastEl=document.getElementById("toast");
+
+const NUMS = Array.from({length:11},(_,i)=>i);
+function setToast(kind, text){
+  toastEl.className="toast show " + (kind==="good"?"good":"bad");
+  toastEl.textContent=text;
+}
+function renderOption(o){
+  const div=document.createElement("div");
+  div.className="opt";
+  if(o.mode==="digit") div.textContent = String(o.val);
+  if(o.mode==="dots") div.textContent = (o.val===0) ? "0" : "●".repeat(o.val);
+  if(o.mode==="dice") div.textContent = (o.val>=1 && o.val<=6) ? "⚀⚁⚂⚃⚄⚅".split("")[o.val-1] : String(o.val);
+  if(o.mode==="animals"){
+    const animals=["🐶","🐱","🦊","🐼","🐸","🦉","🐢","🐝","🐞","🐳","🦄"];
+    div.textContent = (o.val===0) ? "0" : (choice(animals).repeat(o.val));
+  }
+  div.addEventListener("click", ()=>grade(o.correct));
+  return div;
+}
+
+function makeTask(){
+  const basePool = ["find","find","more","less"];
+  const pool = allowAddition ? basePool.concat(["add"]) : basePool;
+  const t = choice(pool);
+
+  if(t==="add"){
+    const a = choice([0,0,0,1,1,2,2,3,3,4,5]);
+    const b = choice([0,1,1,2,2,3,4,5]);
+    const target = a+b;
+    if(target>10) return makeTask();
+    const distract = shuffle(NUMS.filter(x=>x!==target)).slice(0,2);
+    const opts = shuffle([
+      {val:target, correct:true, mode:"digit"},
+      {val:distract[0], correct:false, mode:"digit"},
+      {val:distract[1], correct:false, mode:"digit"},
+    ]);
+    return {type:"add", a,b,target, options:opts};
+  }
+
+  if(t==="find"){
+    const target = pickAdaptiveKey(NUMS.map(String), pd.stats.numbers);
+    const tv = parseInt(target,10);
+    const distract = shuffle(NUMS.filter(x=>x!==tv)).slice(0,2);
+    const modes = shuffle(["digit","dice","animals","dots"]).slice(0,3);
+    const opts = shuffle([
+      {val:tv, correct:true, mode:modes[0]},
+      {val:distract[0], correct:false, mode:modes[1]},
+      {val:distract[1], correct:false, mode:modes[2]},
+    ]);
+    return {type:"find", target:tv, options:opts};
+  }
+
+  if(t==="more"){
+    const base = choice([0,1,2,3,4,5,6,7,8,9]);
+    const target = base+1;
+    const distract = shuffle(NUMS.filter(x=>x!==target)).slice(0,2);
+    const opts = shuffle([
+      {val:target, correct:true, mode:"digit"},
+      {val:distract[0], correct:false, mode:"digit"},
+      {val:distract[1], correct:false, mode:"digit"},
+    ]);
+    return {type:"more", base, target, options:opts};
+  }
+
+  const base = choice([1,2,3,4,5,6,7,8,9,10]);
+  const target = base-1;
+  const distract = shuffle(NUMS.filter(x=>x!==target)).slice(0,2);
+  const opts = shuffle([
+    {val:target, correct:true, mode:"digit"},
+    {val:distract[0], correct:false, mode:"digit"},
+    {val:distract[1], correct:false, mode:"digit"},
+  ]);
+  return {type:"less", base, target, options:opts};
+}
+
+let current=null;
+let round=0;
+let good=0;
+let lastSpoken="";
+
+function speakTask(task){
+  if(task.type==="add") lastSpoken = `Wat is ${task.a} erbij ${task.b}?`;
+  else if(task.type==="find") lastSpoken = `Waar is ${task.target}?`;
+  else if(task.type==="more") lastSpoken = `Wat is één meer dan ${task.base}?`;
+  else lastSpoken = `Wat is één minder dan ${task.base}?`;
+
+  if(typeof safeSpeak==="function") safeSpeak(lastSpoken, state);
+  else speakNL(lastSpoken, state);
+}
+
+function render(){
+  optsEl.innerHTML="";
+  toastEl.className="toast";
+  if(round >= (state.settings.sessionRounds||8)) return finish();
+
+  current = makeTask();
+
+  if(current.type==="add"){
+    qEl.textContent = `${current.a} + ${current.b} = ?`;
+    hEl.textContent = "Reken rustig. Geen haast.";
+  } else if(current.type==="find"){
+    qEl.textContent = "Kies het juiste getal";
+    hEl.textContent = "Je mag rustig kijken.";
+  } else if(current.type==="more"){
+    qEl.textContent = "Kies: één meer";
+    hEl.textContent = `Eén meer dan ${current.base} is…`;
+  } else {
+    qEl.textContent = "Kies: één minder";
+    hEl.textContent = `Eén minder dan ${current.base} is…`;
+  }
+
+  current.options.forEach(o=>optsEl.appendChild(renderOption(o)));
+  speakTask(current);
+}
+
+function grade(ok){
+  const key = String(current.target ?? current.base ?? 0);
+  const s = ensureStat(pd.stats.numbers, key);
+  s.seen++;
+  if(ok){ s.correct++; s.streak++; good++; setToast("good","Goed zo!"); }
+  else { s.streak=0; setToast("bad","Probeer nog eens."); }
+
+  const prog = addXP(state, pd, ok ? 10 : 2);
+  if(prog.leveledUp){ confetti(); setToast("good", "Level omhoog! ⭐ " + prog.level); }
+  document.getElementById("pillLevel").textContent = "⭐ Level " + pd.progress.level;
+  saveState(state);
+
+  if(ok){ round++; setTimeout(render, 600); }
+}
+
+function finish(){
+  pd.sessions.completed++;
+  const ratio = good / Math.max(1,(state.settings.sessionRounds||8));
+  const gotSticker = (!state.settings.requireGoodForSticker) || (ratio>=0.70);
+  if(gotSticker){
+    const st = awardSticker(pd);
+    confetti();
+    qEl.textContent = "Sessie klaar 🎉";
+    hEl.textContent = `Sticker verdiend: ${st.emo} ${st.name}`;
+  } else {
+    qEl.textContent = "Sessie klaar";
+    hEl.textContent = "Volgende keer lukt het nóg beter!";
+  }
+  optsEl.innerHTML="";
+  setToast("good","Druk ‘Nieuwe ronde’ om verder te oefenen.");
+  saveState(state);
+}
+
+document.getElementById("btnRepeat").addEventListener("click", ()=>{ round=0; good=0; render(); });
+render();
+</script>
+</body></html>
